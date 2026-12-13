@@ -1,0 +1,113 @@
+name: Download (URL/Magnet) & Upload to file.kiwi
+
+on:
+  workflow_dispatch:
+    inputs:
+      download_url:
+        description: 'Direct download link or Magnet URL'
+        required: true
+        default: 'https://example.com/file.zip'
+      custom_title:
+        description: 'Optional title for the WebFolder on file.kiwi'
+        required: false
+        default: 'Downloaded via GitHub Actions'
+
+jobs:
+  download-and-upload:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install aria2c + zip
+        run: sudo apt-get update && sudo apt-get install -y aria2 zip
+
+      - name: Download file(s) using aria2c
+        id: download
+        env:
+          DOWNLOAD_INPUT: ${{ inputs.download_url }}
+        run: |
+          echo "🔽 Starting download: $DOWNLOAD_INPUT"
+
+          mkdir -p ./downloads
+
+          aria2c \
+            --dir=./downloads \
+            --max-connection-per-server=16 \
+            --split=16 \
+            --min-split-size=1M \
+            --max-concurrent-downloads=5 \
+            --console-log-level=notice \
+            --seed-time=0 \
+            "$DOWNLOAD_INPUT"
+
+          FILE_COUNT=$(find ./downloads -type f | wc -l)
+          echo "Downloaded $FILE_COUNT file(s)"
+
+          if [ $FILE_COUNT -eq 0 ]; then
+            echo "❌ No files downloaded!"
+            exit 1
+          fi
+
+          echo "file_count=$FILE_COUNT" >> $GITHUB_OUTPUT
+
+      - name: Prepare file for upload (Zip if multiple files)
+        id: prepare
+        run: |
+          cd ./downloads
+
+          FILE_COUNT=${{ steps.download.outputs.file_count }}
+
+          if [ $FILE_COUNT -eq 1 ]; then
+            UPLOAD_FILE=$(find . -type f -print -quit)
+            UPLOAD_FILE="./downloads/${UPLOAD_FILE#./}"
+            echo "Single file detected. Using original name: $(basename "$UPLOAD_FILE")"
+          else
+            ZIP_NAME="downloaded_files_$(date +%Y%m%d_%H%M%S).zip"
+            echo "Multiple files detected ($FILE_COUNT). Creating zip: $ZIP_NAME"
+            zip -r "../$ZIP_NAME" .
+            UPLOAD_FILE="../$ZIP_NAME"
+          fi
+
+          echo "upload_file=$UPLOAD_FILE" >> $GITHUB_OUTPUT
+          echo "✅ Ready to upload: $(basename "$UPLOAD_FILE")"
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Upload to file.kiwi (E2E Encrypted)
+        id: kiwi
+        env:
+          UPLOAD_PATH: ${{ steps.prepare.outputs.upload_file }}
+          TITLE: ${{ inputs.custom_title }}
+        run: |
+          echo "🚀 Uploading to file.kiwi: $(basename "$UPLOAD_PATH")"
+
+          OUTPUT=$(npx @file-kiwi/node --title "$TITLE" "$UPLOAD_PATH" 2>&1)
+
+          echo "$OUTPUT"
+
+          KIWI_LINK=$(echo "$OUTPUT" | grep -oE 'https://file\\.kiwi/[a-zA-Z0-9]+#[^ ]+' | head -n 1)
+
+          if [ -n "$KIWI_LINK" ]; then
+            echo "webfolder_url=$KIWI_LINK" >> $GITHUB_OUTPUT
+            echo "✅ Upload successful!"
+          else
+            echo "❌ Failed to extract file.kiwi link"
+            exit 1
+          fi
+
+      - name: Final Result
+        run: |
+          echo "🎉 **Process Completed Successfully!**"
+          echo ""
+          echo "📥 Source     : ${{ inputs.download_url }}"
+          echo "📤 Uploaded as: $(basename "${{ steps.prepare.outputs.upload_file }}")"
+          echo ""
+          echo "🔗 **Secure Share Link (End-to-End Encrypted):**"
+          echo "${{ steps.kiwi.outputs.webfolder_url }}"
+          echo ""
+          echo "Copy the link above and share it. The recipient can download directly from their browser."
