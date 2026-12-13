@@ -90,7 +90,7 @@ jobs:
 
           echo "$OUTPUT"
 
-          KIWI_LINK=$(echo "$OUTPUT" | grep -oE 'https://file\\.kiwi/[a-zA-Z0-9]+#[^ ]+' | head -n 1)
+          KIWI_LINK=$(echo "$OUTPUT" | grep -oE 'https://file\.kiwi/[a-zA-Z0-9]+#[^ ]+' | head -n 1)
 
           if [ -n "$KIWI_LINK" ]; then
             echo "webfolder_url=$KIWI_LINK" >> $GITHUB_OUTPUT
